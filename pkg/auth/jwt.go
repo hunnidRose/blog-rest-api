@@ -7,51 +7,47 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-var (
-	ErrInvalidToken = errors.New("invalid token")
-	ErrExpiredToken = errors.New("token expired")
-)
+const issuer = "blog-rest-api"
 
-// Claims представляет данные, хранимые в JWT токене
+var ErrInvalidToken = errors.New("недействительный или просроченный токен")
+
 type Claims struct {
-	UserID   int    `json:"user_id"`
-	Email    string `json:"email"`
-	Username string `json:"username"`
+	UserID int    `json:"user_id"`
+	Email  string `json:"email"`
 	jwt.RegisteredClaims
 }
 
-// TODO: Добавить структуру JWTManager с полями secretKey []byte и ttl time.Duration
-// Реализовать конструктор NewJWTManager(secretKey string, ttlHours int) *JWTManager
 type JWTManager struct {
 	secretKey []byte
 	ttl       time.Duration
 }
 
-// TODO: Реализовать конструктор NewJWTManager
-// Параметры: secretKey string, ttlHours int
-// Вернуть: *JWTManager с инициализированными полями
 func NewJWTManager(secretKey string, ttlHours int) *JWTManager {
-	// TODO: реализовать
-	return nil
+	return &JWTManager{secretKey: []byte(secretKey), ttl: time.Duration(ttlHours) * time.Hour}
 }
 
-// TODO: Реализовать метод GenerateToken(userID int, email, username string) (string, time.Time, error)
-// - Создать Claims со сроком действия = now + m.ttl
-// - Установить IssuedAt, NotBefore, ExpiresAt, Issuer, Subject в Claims
-// - Подписать токен методом HS256 секретным ключом
-// - Вернуть (tokenString, expiresAt, nil) или ("", time.Time{}, error)
-func (m *JWTManager) GenerateToken(userID int, email, username string) (string, time.Time, error) {
-	// TODO: реализовать
-	return "", time.Time{}, nil
+func (m *JWTManager) GenerateToken(userID int, email string) (string, error) {
+	now := time.Now()
+	claims := Claims{
+		UserID: userID,
+		Email:  email,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    issuer,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(m.ttl)),
+		},
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString(m.secretKey)
 }
 
-// TODO: Реализовать метод ValidateToken(tokenString string) (*Claims, error)
-// - Распарсить токен с проверкой подписи через jwt.ParseWithClaims
-// - Извлечь Claims из токена
-// - Проверить что token.Valid == true и claims != nil
-// - Проверить что время истечения еще не наступило (ExpiresAt.Time > now)
-// - Вернуть claims или ошибку (ErrInvalidToken, ErrExpiredToken)
-func (m *JWTManager) ValidateToken(tokenString string) (*Claims, error) {
-	// TODO: реализовать
-	return nil, nil
+func (m *JWTManager) ValidateToken(tokenString string) (int, error) {
+	claims := &Claims{}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
+		return m.secretKey, nil
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(issuer), jwt.WithExpirationRequired())
+	if err != nil || !token.Valid || claims.UserID <= 0 {
+		return 0, ErrInvalidToken
+	}
+	return claims.UserID, nil
 }

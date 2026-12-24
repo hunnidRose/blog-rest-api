@@ -2,38 +2,22 @@ package auth
 
 import (
 	"errors"
-	"unicode"
+	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
-var (
-	ErrEmptyPassword    = errors.New("password cannot be empty")
-	ErrPasswordTooShort = errors.New("password is too short")
-)
+var ErrInvalidPassword = errors.New("пароль должен содержать минимум 6 символов, максимум 72 байта и не состоять из пробелов")
 
-// TODO: Реализовать HashPassword(password string) (string, error)
-// - Проверить что пароль не пустой, вернуть ErrEmptyPassword если пусто
-// - Использовать bcrypt.GenerateFromPassword с bcrypt.DefaultCost
-// - Вернуть хешированный пароль как string или ошибку
 func HashPassword(password string) (string, error) {
-	// TODO: реализовать
-	return "", nil
+	if strings.TrimSpace(password) == "" || utf8.RuneCountInString(password) < 6 || len(password) > 72 {
+		return "", ErrInvalidPassword
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(hash), err
 }
 
-// TODO: Реализовать CheckPassword(password, hash string) bool
-// - Использовать bcrypt.CompareHashAndPassword для проверки пароля и хеша
-// - Вернуть true если пароль совпадает, false если не совпадает или ошибка
 func CheckPassword(password, hash string) bool {
-	// TODO: реализовать
-	return false
-}
-
-// TODO: Реализовать ValidatePasswordStrength(password string) error (опционально)
-// - Проверить минимальную длину (8 символов)
-// - Проверить наличие различных типов символов (заглавные, строчные, цифры, спецсимволы)
-// - Вернуть ошибку если пароль не соответствует требованиям
-func ValidatePasswordStrength(password string) error {
-	// TODO: реализовать (опционально)
-	return nil
+	return len(password) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }

@@ -33,10 +33,11 @@ tmp/
 temp/
 *.tmp
 
-# Database
-*.db
-*.sqlite
-*.sqlite3
+# Данные и журнал событий
+/data/
+/logs.txt
+/docker-log.txt
+/blog-rest-api
 
 # Build output
 dist/

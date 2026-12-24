@@ -1,68 +1,106 @@
 package handler
 
 import (
-	"advanced-blog-management-system/internal/errors/apperrors"
-	"advanced-blog-management-system/internal/logger"
-	"advanced-blog-management-system/internal/middleware"
-	"advanced-blog-management-system/internal/model"
-	"advanced-blog-management-system/internal/service"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-playground/validator/v10"
+	"blog-rest-api/internal/middleware"
+	"blog-rest-api/internal/storage"
 )
 
-type PostHandler struct {
-	postService service.PostServiceInterface
-	eventLogger *logger.EventLogger
-}
-
-// NewPostHandler создает новый экземпляр PostHandler
-func NewPostHandler(postService service.PostServiceInterface, eventLogger *logger.EventLogger) *PostHandler {
-	return &PostHandler{
-		postService: postService,
-		eventLogger: eventLogger,
+func (a *API) createPost(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
 	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	req.Title = strings.TrimSpace(req.Title)
+	req.Content = strings.TrimSpace(req.Content)
+	if req.Title == "" || utf8.RuneCountInString(req.Title) > 200 {
+		middleware.WriteError(w, http.StatusBadRequest, "title должен содержать от 1 до 200 символов")
+		return
+	}
+	if req.Content == "" {
+		middleware.WriteError(w, http.StatusBadRequest, "content не может быть пустым")
+		return
+	}
+
+	post, err := a.store.CreatePost(middleware.UserID(r), req.Title, req.Content)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	a.events.LogEvent(fmt.Sprintf("user %d created post %d", post.AuthorID, post.ID))
+	middleware.WriteJSON(w, http.StatusCreated, post)
 }
 
-// Create обрабатывает POST /api/posts
-// TODO: Получить userID из контекста, распарсить JSON, валидировать, вызвать postService.Create()
-// Вернуть PostResponse со статусом 201 или ошибку
-func (h *PostHandler) Create(w http.ResponseWriter, r *http.Request) {
-	// TODO: реализовать
+func (a *API) posts(w http.ResponseWriter, r *http.Request) {
+	middleware.WriteJSON(w, http.StatusOK, a.store.Posts())
 }
 
-// GetByID обрабатывает GET /api/posts/{id}
-// TODO: Извлечь postID из URL, получить userID из контекста (может быть 0),
-// вызвать postService.GetByID(). Вернуть PostResponse (200) или ошибку
-func (h *PostHandler) GetByID(w http.ResponseWriter, r *http.Request) {
-	// TODO: реализовать
+func (a *API) postByID(w http.ResponseWriter, r *http.Request) {
+	id, ok := postID(w, r)
+	if !ok {
+		return
+	}
+	post, err := a.store.PostByID(id)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	middleware.WriteJSON(w, http.StatusOK, post)
 }
 
-// GetAll обрабатывает GET /api/posts?limit=10&offset=0
-// TODO: Получить limit и offset из query, валидировать (limit 1-100, default 10),
-// вызвать postService.GetAll(). Вернуть список постов и общее количество
-func (h *PostHandler) GetAll(w http.ResponseWriter, r *http.Request) {
-	// TODO: реализовать
+const maxBodySize = 1 << 20
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodySize)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(dst)
+	if err == nil {
+		err = decoder.Decode(new(json.RawMessage))
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		middleware.WriteError(w, http.StatusRequestEntityTooLarge, "тело запроса больше 1 МиБ")
+	} else {
+		middleware.WriteError(w, http.StatusBadRequest, "ожидается один JSON-объект с допустимыми полями")
+	}
+	return false
 }
 
-// GetByAuthor обрабатывает GET /api/posts/author/{authorID}?limit=10&offset=0
-// TODO: Извлечь authorID из URL, получить limit и offset из query,
-// вызвать postService.GetByAuthor(). Вернуть список постов автора и общее количество
-func (h *PostHandler) GetByAuthor(w http.ResponseWriter, r *http.Request) {
-	// TODO: реализовать
+func postID(w http.ResponseWriter, r *http.Request) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id < 1 {
+		middleware.WriteError(w, http.StatusBadRequest, "id поста должен быть положительным целым числом")
+		return 0, false
+	}
+	return id, true
 }
 
-// respondWithJSON отправляет JSON ответ
-// TODO: Установить Content-Type, WriteHeader, закодировать JSON
-func (h *PostHandler) respondWithJSON(w http.ResponseWriter, data interface{}, statusCode int) {
-	// TODO: реализовать
-}
-
-// respondWithError отправляет JSON ошибку
-// TODO: Создать ErrorResponse и отправить используя respondWithJSON()
-func (h *PostHandler) respondWithError(w http.ResponseWriter, message string, statusCode int) {
-	// TODO: реализовать
+func handleError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, storage.ErrUserExists):
+		middleware.WriteError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, storage.ErrPostNotFound):
+		middleware.WriteError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, storage.ErrUserNotFound):
+		middleware.WriteError(w, http.StatusUnauthorized, "пользователь токена не найден")
+	default:
+		log.Printf("Ошибка обработки запроса: %v", err)
+		middleware.WriteError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+	}
 }

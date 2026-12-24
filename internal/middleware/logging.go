@@ -1,55 +1,54 @@
 package middleware
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
 	"time"
 )
 
-type LoggingMiddleware struct {
-	logger *log.Logger
-}
-
-func NewLoggingMiddleware(logger *log.Logger) *LoggingMiddleware {
-	return &LoggingMiddleware{logger: logger}
-}
-
-// TODO: Реализовать метод Logger(next http.Handler) http.Handler
-// Логировать каждый запрос: IP адрес, метод, путь, статус код, время выполнения
-func (m *LoggingMiddleware) Logger(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// TODO: реализовать
-		next.ServeHTTP(w, r)
-	})
-}
-
-// TODO: Реализовать метод Recovery(next http.Handler) http.Handler
-// Перехватить панику используя defer и recover()
-// Залогировать ошибку и вернуть 500 Internal Server Error
-func (m *LoggingMiddleware) Recovery(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// TODO: реализовать
-		next.ServeHTTP(w, r)
-	})
-}
-
-// TODO: Реализовать метод CORS(next http.Handler) http.Handler
-// Добавить CORS заголовки (Allow-Origin, Allow-Methods, Allow-Headers)
-// Обработать OPTIONS запрос
-func (m *LoggingMiddleware) CORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// TODO: реализовать
-		next.ServeHTTP(w, r)
-	})
-}
-
-// responseWriter обертка для ResponseWriter чтобы перехватить статус код
 type responseWriter struct {
 	http.ResponseWriter
-	statusCode int
+	status int
 }
 
-func (rw *responseWriter) WriteHeader(code int) {
-	rw.statusCode = code
-	rw.ResponseWriter.WriteHeader(code)
+func (w *responseWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func Logging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		response := &responseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(response, r)
+		log.Printf("%s %s %q %d %s", r.RemoteAddr, r.Method, r.URL.Path, response.status, time.Since(start))
+	})
+}
+
+func Recovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if err := recover(); err != nil {
+				log.Printf("Паника в обработчике: %v", err)
+				WriteError(w, http.StatusInternalServerError, "внутренняя ошибка сервера")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func WriteJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		log.Printf("Ошибка отправки ответа: %v", err)
+	}
+}
+
+func WriteError(w http.ResponseWriter, status int, message string) {
+	WriteJSON(w, status, map[string]string{
+		"error":   http.StatusText(status),
+		"message": message,
+	})
 }

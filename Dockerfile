@@ -1,33 +1,18 @@
-# Build stage
-FROM golang:1.24.5-alpine AS builder
+FROM golang:1.26-alpine AS builder
+WORKDIR /src
 
-WORKDIR /app
-
-# Copy go.mod and go.sum
 COPY go.mod go.sum ./
-
-# Download dependencies
 RUN go mod download
+COPY cmd/api/ ./cmd/api/
+COPY internal/ ./internal/
+COPY pkg/ ./pkg/
+RUN CGO_ENABLED=0 go build -trimpath -o /blog ./cmd/api && mkdir /data
 
-# Copy source code
-COPY . .
-
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -o api ./cmd/api/main.go
-
-# Runtime stage
-FROM alpine:latest
-
-WORKDIR /app
-
-# Copy migrations from builder
-COPY --from=builder /app/migrations ./migrations
-
-# Copy built application from builder
-COPY --from=builder /app/api .
-
-# Expose port
+FROM scratch
+ARG APP_UID=1000
+COPY --from=builder /blog /blog
+COPY --from=builder --chown=${APP_UID}:${APP_UID} /data /data
+USER ${APP_UID}:${APP_UID}
+ENV DATA_DIR=/data LOGS_FILE=/data/logs.txt
 EXPOSE 8080
-
-# Run application
-CMD ["./api"]
+ENTRYPOINT ["/blog"]
